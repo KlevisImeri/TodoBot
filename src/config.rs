@@ -1,5 +1,6 @@
 use anyhow::{anyhow, Result};
 use chrono_tz::Tz;
+use std::path::PathBuf;
 use std::str::FromStr;
 
 /// The guild where `/event` is registered. When `None`, the bot auto-detects it
@@ -21,13 +22,15 @@ pub struct Config {
 
 impl Config {
     pub fn from_env() -> Result<Self> {
-        let _ = dotenvy::dotenv();
+        load_dotenv_files();
 
         let discord_token = std::env::var("DISCORD_TOKEN")
             .ok()
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
-            .ok_or_else(|| anyhow!("DISCORD_TOKEN is missing; put it in .env"))?;
+            .ok_or_else(|| {
+                anyhow!("DISCORD_TOKEN is missing; put it in ~/.config/todobot/.env or .env")
+            })?;
 
         let default_timezone = Tz::from_str(DEFAULT_TIMEZONE)
             .map_err(|_| anyhow!("DEFAULT_TIMEZONE is invalid: {DEFAULT_TIMEZONE}"))?;
@@ -37,6 +40,61 @@ impl Config {
             default_timezone,
         })
     }
+}
+
+fn load_dotenv_files() {
+    if std::env::var("DISCORD_TOKEN")
+        .ok()
+        .is_some_and(|v| !v.trim().is_empty())
+    {
+        return;
+    }
+
+    let _ = dotenvy::dotenv();
+    if std::env::var("DISCORD_TOKEN")
+        .ok()
+        .is_some_and(|v| !v.trim().is_empty())
+    {
+        return;
+    }
+
+    for path in candidate_env_paths() {
+        if path.is_file()
+            && dotenvy::from_path(&path).is_ok()
+            && std::env::var("DISCORD_TOKEN")
+                .ok()
+                .is_some_and(|v| !v.trim().is_empty())
+        {
+            return;
+        }
+    }
+}
+
+fn candidate_env_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+        let trimmed = xdg.trim();
+        if !trimmed.is_empty() {
+            paths.push(PathBuf::from(trimmed).join("todobot").join(".env"));
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        let trimmed = home.trim();
+        if !trimmed.is_empty() {
+            paths.push(
+                PathBuf::from(trimmed)
+                    .join(".config")
+                    .join("todobot")
+                    .join(".env"),
+            );
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            paths.push(dir.join(".env"));
+        }
+    }
+    paths
 }
 
 #[cfg(test)]

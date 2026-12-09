@@ -97,14 +97,25 @@ pub struct CreateScheduledEventPayload {
     pub recurrence_rule: Option<DiscordRecurrenceRule>,
 }
 
-#[derive(Debug, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct EntityMetadata {
+    #[serde(default)]
     pub location: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScheduledEvent {
     pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub scheduled_start_time: String,
+    #[serde(default)]
+    pub scheduled_end_time: Option<String>,
+    #[serde(default)]
+    pub entity_metadata: Option<EntityMetadata>,
     #[serde(default)]
     pub status: u8,
 }

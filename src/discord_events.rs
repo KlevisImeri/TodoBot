@@ -78,9 +78,53 @@ impl DiscordApi {
         .await
     }
 
-    async fn request<T, B>(&self, method: Method, path: &str, body: Option<&B>) -> Result<T>
+    pub async fn delete_scheduled_event(&self, guild_id: u64, event_id: &str) -> Result<()> {
+        self.request_empty(
+            Method::DELETE,
+            &format!("/guilds/{guild_id}/scheduled-events/{event_id}"),
+            None::<&()>,
+        )
+        .await
+    }
+
+    pub(crate) async fn request<T, B>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&B>,
+    ) -> Result<T>
     where
         T: DeserializeOwned,
+        B: Serialize + ?Sized,
+    {
+        let response = self.send_with_retry(method, path, body).await?;
+        let url = format!("{}{}", self.base_url.trim_end_matches('/'), path);
+        response
+            .json::<T>()
+            .await
+            .with_context(|| format!("failed to decode Discord response from {url}"))
+    }
+
+    pub(crate) async fn request_empty<B>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&B>,
+    ) -> Result<()>
+    where
+        B: Serialize + ?Sized,
+    {
+        let _ = self.send_with_retry(method, path, body).await?;
+        Ok(())
+    }
+
+    async fn send_with_retry<B>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&B>,
+    ) -> Result<reqwest::Response>
+    where
         B: Serialize + ?Sized,
     {
         let url = format!("{}{}", self.base_url.trim_end_matches('/'), path);
@@ -129,10 +173,7 @@ impl DiscordApi {
                 return Err(discord_error(status, &text));
             }
 
-            return response
-                .json::<T>()
-                .await
-                .with_context(|| format!("failed to decode Discord response from {url}"));
+            return Ok(response);
         }
 
         Err(last_error.unwrap_or_else(|| anyhow!("Discord rate limited the request")))
@@ -157,10 +198,10 @@ fn discord_error(status: StatusCode, body: &str) -> anyhow::Error {
             format!("Discord rejected the bot token (401). {message}")
         }
         StatusCode::FORBIDDEN => {
-            format!("The bot is missing access or the Create Events permission (403). {message}")
+            format!("The bot is missing access or required permissions (403). {message}")
         }
         StatusCode::BAD_REQUEST => {
-            format!("Discord rejected the event payload (400). {message}")
+            format!("Discord rejected the request payload (400). {message}")
         }
         _ => format!("Discord API error ({status}): {message}"),
     };

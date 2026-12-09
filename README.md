@@ -122,6 +122,43 @@ This writes `dist/todobot.rpm` and `dist/todobot-linux-x86_64`.
 
 The bot replies privately with the created events and any warnings.
 
+## CLI usage (todos, channels, and events)
+
+`todobot` reads `DISCORD_TOKEN` from the environment, `./.env`, or `~/.config/todobot/.env`.
+Install globally so it works from any directory:
+
+```sh
+cargo build --release
+install -Dm755 target/release/todobot ~/.local/bin/todobot
+mkdir -p ~/.config/todobot
+ln -sf "$(pwd)/.env" ~/.config/todobot/.env
+```
+
+Common commands (most support `--json` for scripts and AI agents):
+
+```sh
+todobot channels                                   # list text and forum channels
+todobot forums                                     # list forums and their tags
+todobot tags --init-all                            # add default emoji priority/status tags to all forums
+todobot list [forum] [--tag p0] [--closed|--all]   # list tasks sorted by priority
+todobot show <thread-id>                           # inspect a task and its messages
+todobot add <forum> "Title" --tag p1 --body "..."  # create a forum task
+todobot update <thread-id> --add-tag "in progress" --comment "Started"
+todobot done <thread-id> --comment "Finished"      # tag Done and archive thread
+todobot reopen <thread-id>                         # unarchive thread
+todobot read <channel> [--limit 25]                # read a text channel (e.g. todo, dental-health, to-call)
+todobot post <channel> "Message"                   # post to a text channel or thread
+todobot event list                                 # list scheduled events
+todobot event create 'Project check-in' 2027-01-12T14:00
+todobot event create 'Submission deadline' 2027-01-15 - 'Discord' 'Submit by Friday.'
+todobot event delete <event-id>
+```
+
+`todobot create ...` remains an alias for `todobot event create ...`. A date alone runs
+from local midnight to the next midnight. A time with no end defaults to one
+hour. Dates and times without an offset use `Europe/Zurich`. Use `-` in the
+end position to keep the default while supplying a location or description.
+
 ## Recurrence support
 
 Mapped to Discord's recurrence rules:

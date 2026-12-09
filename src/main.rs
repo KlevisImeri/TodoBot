@@ -1,6 +1,8 @@
+mod cli;
 mod commands;
 mod config;
 mod discord_events;
+mod discord_todos;
 mod ics;
 mod model;
 mod recurrence;
@@ -13,6 +15,15 @@ use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() {
+    let mut args = std::env::args().skip(1);
+    if let Some(command) = args.next() {
+        if let Err(error) = cli::run(&command, &args.collect::<Vec<_>>()).await {
+            eprintln!("{error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     tracing_subscriber::fmt().with_env_filter(filter).init();
 
