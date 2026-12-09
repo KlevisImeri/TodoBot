@@ -6,7 +6,7 @@ resolver = "2"
 name = "todobot"
 version = "0.1.0"
 edition = "2021"
-description = "Import .ics calendar events into Discord scheduled events"
+description = "CLI for Discord forum todos, channel notes, and scheduled events"
 repository = "https://github.com/KlevisImeri/TodoBot"
 license = "MIT"
 
@@ -17,15 +17,11 @@ chrono-tz = "0.10"
 dotenvy = "0.15"
 icalendar = { version = "0.17", features = ["parser", "chrono-tz", "recurrence"] }
 iso8601 = "0.6"
-poise = "0.7"
 reqwest = { version = "0.13", features = ["json", "multipart"] }
 rrule = "0.14"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-serenity = "0.12"
-tokio = { version = "1", features = ["full"] }
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 
 [dev-dependencies]
 wiremock = "0.6"

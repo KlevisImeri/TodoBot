@@ -3,15 +3,11 @@ use chrono_tz::Tz;
 use std::path::PathBuf;
 use std::str::FromStr;
 
-/// The guild where `/event` is registered. When `None`, the bot auto-detects it
-/// if it is a member of exactly one guild.
+/// The guild to operate on. When `None`, the CLI auto-detects it
+/// if the bot is a member of exactly one guild.
 pub const PREFERRED_GUILD_ID: Option<u64> = None;
 
-/// When set, only this Discord user can run `/event`.
-/// `None` means anyone in the servers the bot is in.
-pub const ALLOWED_USER_ID: Option<u64> = None;
-
-/// Timezone used for all-day and floating (timezone-less) ICS values.
+/// Timezone used for local dates/times and floating (timezone-less) ICS values.
 pub const DEFAULT_TIMEZONE: &str = "Europe/Zurich";
 
 #[derive(Clone, Debug)]

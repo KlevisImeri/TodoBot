@@ -22,8 +22,8 @@ const USAGE: &str = concat!(
     env!("CARGO_PKG_REPOSITORY"),
     "\n\n",
     "USAGE:\n",
-    "  todobot                                        Run the Discord /event bot daemon\n",
     "  todobot channels [--json]                      List channels and forums in the server\n",
+    "  todobot channel delete <CHANNEL>               Delete a text or forum channel\n",
     "  todobot forums [--json]                        List forum channels and their tags\n",
     "  todobot forum create <NAME> [--category CAT] [--init-tags] [--json]\n",
     "                                                 Create a new forum channel\n",
@@ -153,6 +153,7 @@ pub async fn run(command: &str, args: &[String]) -> Result<()> {
         "create" => run_event_create(args).await,
         "event" | "events" => run_event(args).await,
         "channels" => run_channels(args).await,
+        "channel" => run_channel_subcommand(args).await,
         "forums" => run_forums(args).await,
         "forum" => run_forum_subcommand(args).await,
         "tags" => run_tags(args).await,
@@ -171,7 +172,7 @@ pub async fn run(command: &str, args: &[String]) -> Result<()> {
 async fn connect() -> Result<(Config, DiscordApi, u64)> {
     let config = Config::from_env()?;
     let api = DiscordApi::new(config.discord_token.clone());
-    let guild = crate::resolve_guild(&api).await?.get();
+    let guild = crate::resolve_guild(&api).await?;
     Ok((config, api, guild))
 }
 
@@ -321,7 +322,19 @@ async fn run_event_import(args: &[String]) -> Result<()> {
 
     for draft in parsed.events {
         let created = api.create_scheduled_event(guild, &draft.payload()).await?;
-        println!("{}  {}", draft.name, event_url(guild, &created.id));
+        let mut meta = Vec::new();
+        if draft.all_day {
+            meta.push("all-day".to_string());
+        }
+        if let Some(rec) = &draft.recurrence_label {
+            meta.push(rec.clone());
+        }
+        let suffix = if meta.is_empty() {
+            String::new()
+        } else {
+            format!(" [{}]", meta.join(", "))
+        };
+        println!("{}{}  {}", draft.name, suffix, event_url(guild, &created.id));
     }
     Ok(())
 }
@@ -362,6 +375,32 @@ impl From<&ForumTag> for TagOutput {
             emoji: tag.emoji_name.clone(),
             label: tag.display_label(),
         }
+    }
+}
+
+async fn run_channel_subcommand(args: &[String]) -> Result<()> {
+    let Some((sub, rest)) = args.split_first() else {
+        bail!("Usage: todobot channel delete <CHANNEL>");
+    };
+    match sub.as_str() {
+        "delete" | "rm" => {
+            let parsed = ParsedArgs::parse(rest, &[], &[])?;
+            let [channel_query] = parsed.positionals.as_slice() else {
+                bail!("Usage: todobot channel delete <CHANNEL>");
+            };
+            let (_, api, guild) = connect().await?;
+            let channels = api.list_channels(guild).await?;
+            let channel = resolve_channel(&channels, channel_query)?;
+            api.delete_channel(&channel.id).await?;
+            println!(
+                "Deleted {} channel #{} ({})",
+                channel.kind_label(),
+                channel.name,
+                channel.id
+            );
+            Ok(())
+        }
+        _ => bail!("Unknown channel subcommand {sub:?}. Expected delete."),
     }
 }
 

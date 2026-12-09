@@ -2,27 +2,37 @@ use anyhow::{bail, Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
 
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
+        Some("install") => install_local(),
         Some("package") => {
             let version = package()?;
             println!("Packaged {version} into dist/");
             Ok(())
         }
-        Some("deploy") => {
-            let no_docker = args.any(|arg| arg == "--no-docker");
-            deploy(no_docker)
-        }
+        Some("deploy") => deploy(),
         _ => {
             eprintln!("usage:");
+            eprintln!("  cargo xtask install");
             eprintln!("  cargo xtask package");
-            eprintln!("  cargo xtask deploy [--no-docker]");
+            eprintln!("  cargo xtask deploy");
             Ok(())
         }
     }
+}
+
+fn install_local() -> Result<()> {
+    run("cargo", &["build", "--release", "-p", "todobot"])?;
+    let home = std::env::var("HOME").context("HOME is not set")?;
+    let dest = PathBuf::from(home).join(".local/bin/todobot");
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    run("install", &["-Dm755", "target/release/todobot", &dest.to_string_lossy()])?;
+    println!("Installed {}", dest.display());
+    Ok(())
 }
 
 fn package() -> Result<String> {
@@ -49,15 +59,9 @@ fn package() -> Result<String> {
     Ok(version)
 }
 
-fn deploy(no_docker: bool) -> Result<()> {
+fn deploy() -> Result<()> {
     ensure_tool("gh", "install the GitHub CLI")?;
     ensure_gh_auth()?;
-    if !no_docker {
-        ensure_tool("docker", "install Docker")?;
-        if !Path::new(".env").exists() {
-            bail!(".env is missing; run `cp .env.example .env` and add DISCORD_TOKEN");
-        }
-    }
 
     let version = package()?;
     let tag = format!("v{version}");
@@ -99,16 +103,7 @@ fn deploy(no_docker: bool) -> Result<()> {
         )?;
     }
 
-    if !no_docker {
-        // Give GitHub a moment to make the new release asset available.
-        std::thread::sleep(Duration::from_secs(2));
-        run("docker", &["compose", "build"])?;
-        run("docker", &["compose", "up", "-d", "--force-recreate"])?;
-        println!("Deployed {tag} and restarted Docker");
-    } else {
-        println!("Published {tag} (Docker not touched)");
-    }
-
+    println!("Published {tag}");
     Ok(())
 }
 
