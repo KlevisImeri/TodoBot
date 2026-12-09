@@ -5,7 +5,7 @@ resolver = "2"
 
 [package]
 name = "todobot"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "CLI for Discord forum todos, channel notes, and scheduled events"
 repository = "https://github.com/KlevisImeri/TodoBot"
