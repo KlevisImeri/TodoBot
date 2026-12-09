@@ -1,5 +1,7 @@
-use anyhow::{anyhow, bail, Result};
-use reqwest::Method;
+use std::path::Path;
+
+use anyhow::{anyhow, bail, Context, Result};
+use reqwest::{multipart, Method};
 use serde::{Deserialize, Serialize};
 
 use crate::discord_events::DiscordApi;
@@ -224,6 +226,11 @@ struct ModifyForumTagsPayload {
 }
 
 #[derive(Debug, Serialize)]
+struct RenameChannelPayload<'a> {
+    name: &'a str,
+}
+
+#[derive(Debug, Serialize)]
 struct CreateGuildChannelPayload<'a> {
     name: &'a str,
     #[serde(rename = "type")]
@@ -295,34 +302,55 @@ impl DiscordApi {
         channel_id: &str,
         content: &str,
     ) -> Result<DiscordMessage> {
+        self.create_message_with_files(channel_id, content, &[])
+            .await
+    }
+
+    pub async fn create_message_with_files(
+        &self,
+        channel_id: &str,
+        content: &str,
+        files: &[String],
+    ) -> Result<DiscordMessage> {
         let trimmed = content.trim();
-        if trimmed.is_empty() {
-            bail!("Message content cannot be empty");
+        if trimmed.is_empty() && files.is_empty() {
+            bail!("Message content or --file is required");
         }
         if trimmed.chars().count() > MAX_MESSAGE_LEN {
             bail!("Message content must be at most {MAX_MESSAGE_LEN} characters");
         }
-        self.request(
-            Method::POST,
-            &format!("/channels/{channel_id}/messages"),
-            Some(&CreateMessagePayload { content: trimmed }),
-        )
+        let path = format!("/channels/{channel_id}/messages");
+        if files.is_empty() {
+            return self
+                .request(
+                    Method::POST,
+                    &path,
+                    Some(&CreateMessagePayload { content: trimmed }),
+                )
+                .await;
+        }
+        let loaded = load_files(files)?;
+        let payload_json = serde_json::to_string(&CreateMessagePayload { content: trimmed })?;
+        self.request_multipart(Method::POST, &path, || {
+            build_multipart_form(&payload_json, &loaded)
+        })
         .await
     }
 
-    pub async fn create_forum_thread(
+    pub async fn create_forum_thread_with_files(
         &self,
         forum_id: &str,
         name: &str,
         content: &str,
         applied_tags: Vec<String>,
+        files: &[String],
     ) -> Result<GuildChannel> {
         let title = name.trim();
         let body = content.trim();
         if title.is_empty() || title.chars().count() > MAX_THREAD_NAME_LEN {
             bail!("Task title must contain 1 to {MAX_THREAD_NAME_LEN} characters");
         }
-        if body.is_empty() || body.chars().count() > MAX_MESSAGE_LEN {
+        if (body.is_empty() && files.is_empty()) || body.chars().count() > MAX_MESSAGE_LEN {
             bail!("Task body must contain 1 to {MAX_MESSAGE_LEN} characters");
         }
         if applied_tags.len() > MAX_APPLIED_TAGS {
@@ -333,12 +361,34 @@ impl DiscordApi {
             message: ForumStarterMessage { content: body },
             applied_tags,
         };
+        let path = format!("/channels/{forum_id}/threads");
+        if files.is_empty() {
+            return self.request(Method::POST, &path, Some(&payload)).await;
+        }
+        let loaded = load_files(files)?;
+        let payload_json = serde_json::to_string(&payload)?;
+        self.request_multipart(Method::POST, &path, || {
+            build_multipart_form(&payload_json, &loaded)
+        })
+        .await
+    }
+
+    pub async fn rename_channel(&self, channel_id: &str, new_name: &str) -> Result<GuildChannel> {
+        let trimmed = new_name.trim();
+        if trimmed.is_empty() || trimmed.chars().count() > 100 {
+            bail!("Channel name must contain 1 to 100 characters");
+        }
         self.request(
-            Method::POST,
-            &format!("/channels/{forum_id}/threads"),
-            Some(&payload),
+            Method::PATCH,
+            &format!("/channels/{channel_id}"),
+            Some(&RenameChannelPayload { name: trimmed }),
         )
         .await
+    }
+
+    pub async fn delete_channel(&self, channel_id: &str) -> Result<()> {
+        self.request_empty(Method::DELETE, &format!("/channels/{channel_id}"), None::<&()>)
+            .await
     }
 
     pub async fn modify_thread(
@@ -404,6 +454,40 @@ impl DiscordApi {
         )
         .await
     }
+}
+
+fn load_files(paths: &[String]) -> Result<Vec<(String, Vec<u8>)>> {
+    let mut loaded = Vec::with_capacity(paths.len());
+    for raw in paths {
+        let path = Path::new(raw);
+        let bytes = std::fs::read(path)
+            .with_context(|| format!("Failed to read attachment file {raw:?}"))?;
+        let filename = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| !n.is_empty())
+            .unwrap_or("attachment.bin")
+            .to_string();
+        loaded.push((filename, bytes));
+    }
+    Ok(loaded)
+}
+
+fn build_multipart_form(
+    payload_json: &str,
+    files: &[(String, Vec<u8>)],
+) -> Result<multipart::Form> {
+    let mut form = multipart::Form::new().part(
+        "payload_json",
+        multipart::Part::text(payload_json.to_string())
+            .mime_str("application/json")
+            .context("invalid json mime")?,
+    );
+    for (idx, (filename, bytes)) in files.iter().enumerate() {
+        let part = multipart::Part::bytes(bytes.clone()).file_name(filename.clone());
+        form = form.part(format!("files[{idx}]"), part);
+    }
+    Ok(form)
 }
 
 pub fn channel_url(guild_id: u64, channel_id: &str) -> String {
@@ -478,6 +562,15 @@ pub fn resolve_channel<'a>(channels: &'a [GuildChannel], query: &str) -> Result<
     }
 
     let needle = trimmed.to_ascii_lowercase();
+    let exact_text: Vec<&GuildChannel> = candidates
+        .iter()
+        .copied()
+        .filter(|ch| ch.is_text_like() && ch.name.to_ascii_lowercase() == needle)
+        .collect();
+    if exact_text.len() == 1 {
+        return Ok(exact_text[0]);
+    }
+
     let exact: Vec<&GuildChannel> = candidates
         .iter()
         .copied()
@@ -693,7 +786,7 @@ mod tests {
 
         let api = DiscordApi::with_base_url("token", server.uri());
         let created = api
-            .create_forum_thread("900", "Fix iOS cookie", "Details", vec!["1".into()])
+            .create_forum_thread_with_files("900", "Fix iOS cookie", "Details", vec!["1".into()], &[])
             .await
             .unwrap();
         assert_eq!(created.id, "901");

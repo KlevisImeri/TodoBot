@@ -105,6 +105,62 @@ impl DiscordApi {
             .with_context(|| format!("failed to decode Discord response from {url}"))
     }
 
+    pub(crate) async fn request_multipart<T, F>(&self, method: Method, path: &str, build_form: F) -> Result<T>
+    where
+        T: DeserializeOwned,
+        F: Fn() -> Result<reqwest::multipart::Form>,
+    {
+        let url = format!("{}{}", self.base_url.trim_end_matches('/'), path);
+        let mut last_error = None;
+
+        for _ in 0..3 {
+            let form = build_form()?;
+            let response = self
+                .http
+                .request(method.clone(), &url)
+                .header(
+                    reqwest::header::AUTHORIZATION,
+                    format!("Bot {}", self.token),
+                )
+                .header(reqwest::header::ACCEPT, "application/json")
+                .multipart(form)
+                .send()
+                .await
+                .with_context(|| format!("request to {url} failed"))?;
+            let status = response.status();
+
+            if status == StatusCode::TOO_MANY_REQUESTS {
+                let header_retry_after = response
+                    .headers()
+                    .get("retry-after")
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| value.parse::<f64>().ok());
+                let retry_after = response
+                    .json::<RateLimitResponse>()
+                    .await
+                    .ok()
+                    .and_then(|value| value.retry_after)
+                    .or(header_retry_after)
+                    .unwrap_or(1.0);
+                tokio::time::sleep(Duration::from_secs_f64(retry_after.max(0.25))).await;
+                last_error = Some(anyhow!("Discord rate limited the request"));
+                continue;
+            }
+
+            if !status.is_success() {
+                let text = response.text().await.unwrap_or_default();
+                return Err(discord_error(status, &text));
+            }
+
+            return response
+                .json::<T>()
+                .await
+                .with_context(|| format!("failed to decode Discord response from {url}"));
+        }
+
+        Err(last_error.unwrap_or_else(|| anyhow!("Discord rate limited the request")))
+    }
+
     pub(crate) async fn request_empty<B>(
         &self,
         method: Method,

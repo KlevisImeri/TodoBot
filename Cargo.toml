@@ -18,7 +18,7 @@ dotenvy = "0.15"
 icalendar = { version = "0.17", features = ["parser", "chrono-tz", "recurrence"] }
 iso8601 = "0.6"
 poise = "0.7"
-reqwest = { version = "0.13", features = ["json"] }
+reqwest = { version = "0.13", features = ["json", "multipart"] }
 rrule = "0.14"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

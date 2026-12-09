@@ -139,15 +139,18 @@ Common commands (most support `--json` for scripts and AI agents):
 ```sh
 todobot channels                                   # list text and forum channels
 todobot forums                                     # list forums and their tags
+todobot forum create <name> [--category "Todo's"] [--init-tags]
+todobot forum rename <forum> <new-name>            # rename a forum channel
+todobot forum delete <forum>                       # delete a forum channel
 todobot tags --init-all                            # add default emoji priority/status tags to all forums
 todobot list [forum] [--tag p0] [--closed|--all]   # list tasks sorted by priority
 todobot show <thread-id>                           # inspect a task and its messages
-todobot add <forum> "Title" --tag p1 --body "..."  # create a forum task
+todobot add <forum> "Title" --tag p1 --body "..." [--file img.png]
 todobot update <thread-id> --add-tag "in progress" --comment "Started"
 todobot done <thread-id> --comment "Finished"      # tag Done and archive thread
 todobot reopen <thread-id>                         # unarchive thread
-todobot read <channel> [--limit 25]                # read a text channel (e.g. todo, dental-health, to-call)
-todobot post <channel> "Message"                   # post to a text channel or thread
+todobot read <channel> [--limit 25]                # read a text channel (e.g. general, to-call)
+todobot post <channel> "Message" [--file img.png]  # post to a text channel or thread
 todobot event list                                 # list scheduled events
 todobot event create 'Project check-in' 2027-01-12T14:00
 todobot event create 'Submission deadline' 2027-01-15 - 'Discord' 'Submit by Friday.'

@@ -25,12 +25,15 @@ const USAGE: &str = concat!(
     "  todobot forums [--json]                        List forum channels and their tags\n",
     "  todobot forum create <NAME> [--category CAT] [--init-tags] [--json]\n",
     "                                                 Create a new forum channel\n",
+    "  todobot forum rename <FORUM> <NEW_NAME> [--json]\n",
+    "                                                 Rename a forum channel\n",
+    "  todobot forum delete <FORUM>                   Delete a forum channel\n",
     "  todobot tags <FORUM> [--init] [--json]         List tags on a forum, or --init default emoji tags\n",
     "  todobot tags --init-all [--json]               Ensure default emoji tags exist on every forum\n",
     "  todobot list [FORUM] [--tag TAG]... [--closed] [--all] [--json]\n",
     "                                                 List forum tasks (open by default, sorted by priority)\n",
     "  todobot show <THREAD_ID> [--limit N] [--json]  Show a task thread, tags, and messages\n",
-    "  todobot add <FORUM> <TITLE> [--body TEXT] [--tag TAG]... [--json]\n",
+    "  todobot add <FORUM> <TITLE> [--body TEXT] [--tag TAG]... [--file PATH]... [--json]\n",
     "                                                 Create a new task post in a forum\n",
     "  todobot update <THREAD_ID> [--title T] [--tag TAG]... [--add-tag TAG]...\n",
     "                 [--remove-tag TAG]... [--comment TEXT] [--open|--close] [--json]\n",
@@ -40,7 +43,8 @@ const USAGE: &str = concat!(
     "  todobot reopen <THREAD_ID> [--comment TEXT] [--json]\n",
     "                                                 Reopen an archived task and remove Done tag\n",
     "  todobot read <CHANNEL> [--limit N] [--json]    Read recent messages from a text channel or thread\n",
-    "  todobot post <CHANNEL> <MESSAGE> [--json]      Post a message to a text channel or thread\n",
+    "  todobot post <CHANNEL> <MESSAGE> [--file PATH]... [--json]\n",
+    "                                                 Post a message to a text channel or thread\n",
     "  todobot event list [--json]                    List scheduled Discord events\n",
     "  todobot event create <TITLE> <START> [END|-] [LOCATION] [DESCRIPTION]\n",
     "                                                 Create a scheduled event (alias: `todobot create ...`)\n",
@@ -373,7 +377,10 @@ async fn run_channels(args: &[String]) -> Result<()> {
 }
 
 async fn run_forums(args: &[String]) -> Result<()> {
-    if args.first().map(String::as_str) == Some("create") {
+    if matches!(
+        args.first().map(String::as_str),
+        Some("create" | "rename" | "delete" | "rm")
+    ) {
         return run_forum_subcommand(args).await;
     }
     let parsed = ParsedArgs::parse(args, &[], &["--json"])?;
@@ -441,40 +448,78 @@ async fn run_forums(args: &[String]) -> Result<()> {
 
 async fn run_forum_subcommand(args: &[String]) -> Result<()> {
     let Some((sub, rest)) = args.split_first() else {
-        bail!("Usage: todobot forum create <NAME> [--category CAT] [--init-tags] [--json]");
+        bail!("Usage: todobot forum <create|rename|delete> ...");
     };
-    if sub != "create" {
-        bail!("Unknown forum subcommand {sub:?}. Expected `create`.");
-    }
-    let parsed = ParsedArgs::parse(rest, &["--category"], &["--init-tags", "--json"])?;
-    let [name] = parsed.positionals.as_slice() else {
-        bail!("Usage: todobot forum create <NAME> [--category CAT] [--init-tags] [--json]");
-    };
-    let (_, api, guild) = connect().await?;
-    let parent_id = if let Some(cat_query) = parsed.one("--category") {
-        let channels = api.list_channels(guild).await?;
-        Some(resolve_category(&channels, cat_query)?.id.clone())
-    } else {
-        None
-    };
-    let tags = if parsed.has("--init-tags") {
-        merge_default_tags(&[])
-    } else {
-        Vec::new()
-    };
-    let created = api.create_forum_channel(name, guild, parent_id, tags).await?;
+    match sub.as_str() {
+        "create" => {
+            let parsed = ParsedArgs::parse(rest, &["--category"], &["--init-tags", "--json"])?;
+            let [name] = parsed.positionals.as_slice() else {
+                bail!("Usage: todobot forum create <NAME> [--category CAT] [--init-tags] [--json]");
+            };
+            let (_, api, guild) = connect().await?;
+            let parent_id = if let Some(cat_query) = parsed.one("--category") {
+                let channels = api.list_channels(guild).await?;
+                Some(resolve_category(&channels, cat_query)?.id.clone())
+            } else {
+                None
+            };
+            let tags = if parsed.has("--init-tags") {
+                merge_default_tags(&[])
+            } else {
+                Vec::new()
+            };
+            let created = api
+                .create_forum_channel(name, guild, parent_id, tags)
+                .await?;
 
-    if parsed.has("--json") {
-        println!("{}", serde_json::to_string_pretty(&created)?);
-    } else {
-        println!(
-            "Created forum {} ({}) — {}",
-            created.name,
-            created.id,
-            channel_url(guild, &created.id)
-        );
+            if parsed.has("--json") {
+                println!("{}", serde_json::to_string_pretty(&created)?);
+            } else {
+                println!(
+                    "Created forum {} ({}) — {}",
+                    created.name,
+                    created.id,
+                    channel_url(guild, &created.id)
+                );
+            }
+            Ok(())
+        }
+        "rename" => {
+            let parsed = ParsedArgs::parse(rest, &[], &["--json"])?;
+            let [forum_query, new_name] = parsed.positionals.as_slice() else {
+                bail!("Usage: todobot forum rename <FORUM> <NEW_NAME> [--json]");
+            };
+            let (_, api, guild) = connect().await?;
+            let channels = api.list_channels(guild).await?;
+            let forum = resolve_forum(&channels, forum_query)?;
+            let updated = api.rename_channel(&forum.id, new_name).await?;
+            if parsed.has("--json") {
+                println!("{}", serde_json::to_string_pretty(&updated)?);
+            } else {
+                println!(
+                    "Renamed forum {} -> {} ({}) — {}",
+                    forum.name,
+                    updated.name,
+                    updated.id,
+                    channel_url(guild, &updated.id)
+                );
+            }
+            Ok(())
+        }
+        "delete" | "rm" => {
+            let parsed = ParsedArgs::parse(rest, &[], &[])?;
+            let [forum_query] = parsed.positionals.as_slice() else {
+                bail!("Usage: todobot forum delete <FORUM>");
+            };
+            let (_, api, guild) = connect().await?;
+            let channels = api.list_channels(guild).await?;
+            let forum = resolve_forum(&channels, forum_query)?;
+            api.delete_channel(&forum.id).await?;
+            println!("Deleted forum {} ({})", forum.name, forum.id);
+            Ok(())
+        }
+        _ => bail!("Unknown forum subcommand {sub:?}. Expected create, rename, or delete."),
     }
-    Ok(())
 }
 
 async fn run_tags(args: &[String]) -> Result<()> {
@@ -825,9 +870,9 @@ async fn run_show(args: &[String]) -> Result<()> {
 }
 
 async fn run_add(args: &[String]) -> Result<()> {
-    let parsed = ParsedArgs::parse(args, &["--body", "--tag"], &["--json"])?;
+    let parsed = ParsedArgs::parse(args, &["--body", "--tag", "--file"], &["--json"])?;
     let [forum_query, title] = parsed.positionals.as_slice() else {
-        bail!("Usage: todobot add <FORUM> <TITLE> [--body TEXT] [--tag TAG]... [--json]");
+        bail!("Usage: todobot add <FORUM> <TITLE> [--body TEXT] [--tag TAG]... [--file PATH]... [--json]");
     };
     let (_, api, guild) = connect().await?;
     let channels = api.list_channels(guild).await?;
@@ -848,7 +893,7 @@ async fn run_add(args: &[String]) -> Result<()> {
         .unwrap_or(title.trim());
 
     let created = api
-        .create_forum_thread(&forum.id, title, body, applied_tags)
+        .create_forum_thread_with_files(&forum.id, title, body, applied_tags, parsed.many("--file"))
         .await?;
 
     let tag_labels: Vec<String> = created
@@ -1198,9 +1243,9 @@ async fn run_read(args: &[String]) -> Result<()> {
 }
 
 async fn run_post(args: &[String]) -> Result<()> {
-    let parsed = ParsedArgs::parse(args, &[], &["--json"])?;
+    let parsed = ParsedArgs::parse(args, &["--file"], &["--json"])?;
     let [channel_query, message] = parsed.positionals.as_slice() else {
-        bail!("Usage: todobot post <CHANNEL> <MESSAGE> [--json]");
+        bail!("Usage: todobot post <CHANNEL> <MESSAGE> [--file PATH]... [--json]");
     };
     let (_, api, guild) = connect().await?;
     let target = resolve_text_or_thread(&api, guild, channel_query).await?;
@@ -1211,7 +1256,9 @@ async fn run_post(args: &[String]) -> Result<()> {
             target.name
         );
     }
-    let created = api.create_message(&target.id, message).await?;
+    let created = api
+        .create_message_with_files(&target.id, message, parsed.many("--file"))
+        .await?;
     if parsed.has("--json") {
         let out = MessageOutput::from(&created);
         println!("{}", serde_json::to_string_pretty(&out)?);
