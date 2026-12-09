@@ -27,15 +27,34 @@ pub const DEFAULT_TIMEZONE: &str = "Europe/Zurich";
 - **Guild:** with `PREFERRED_GUILD_ID = None`, the CLI targets whichever server the bot belongs to. If it is in more than one server, set the ID.
 - **Timezone:** used for local dates/times and floating (timezone-less) `.ics` values.
 
-## Install globally
+## Install
+
+### RPM (Fedora / DNF)
+
+Install or upgrade directly from the latest GitHub Release:
 
 ```sh
-cargo xtask install
+sudo dnf install https://github.com/KlevisImeri/TodoBot/releases/latest/download/todobot.x86_64.rpm
+```
+
+This installs `/usr/bin/todobot` (and `/usr/share/licenses/todobot/LICENSE`). Then link your bot token so `todobot` works from any directory:
+
+```sh
 mkdir -p ~/.config/todobot
 ln -sf "$(pwd)/.env" ~/.config/todobot/.env
 ```
 
-This builds the release binary and installs it to `~/.local/bin/todobot`.
+To upgrade after a new release:
+
+```sh
+sudo dnf upgrade https://github.com/KlevisImeri/TodoBot/releases/latest/download/todobot.x86_64.rpm
+```
+
+### From source
+
+```sh
+cargo install --path . --locked
+```
 
 ## CLI usage
 
@@ -89,11 +108,15 @@ Not representable by Discord, so only the next occurrence is created:
 - `RDATE` / `EXDATE` exceptions
 - unsupported intervals and frequencies
 
-## Packaging & Tests
+## Packaging, Releases & Tests
 
 ```sh
-cargo test
-cargo clippy --all-targets -- -D warnings
-cargo xtask package   # builds dist/todobot.rpm and dist/todobot-linux-x86_64
-cargo xtask deploy    # publishes a GitHub release via gh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo xtask package                      # builds target/rpm/todobot.<arch>.rpm locally
+cargo xtask install-rpm                  # builds RPM and installs/upgrades via sudo dnf
+cargo xtask deploy patch                 # checks, bumps, builds RPM, tags, pushes, publishes Release
+cargo xtask deploy minor                 # same, minor bump (0.1.0 -> 0.2.0)
+cargo xtask deploy major                 # same, major bump
 ```

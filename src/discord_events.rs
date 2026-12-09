@@ -105,7 +105,12 @@ impl DiscordApi {
             .with_context(|| format!("failed to decode Discord response from {url}"))
     }
 
-    pub(crate) async fn request_multipart<T, F>(&self, method: Method, path: &str, build_form: F) -> Result<T>
+    pub(crate) async fn request_multipart<T, F>(
+        &self,
+        method: Method,
+        path: &str,
+        build_form: F,
+    ) -> Result<T>
     where
         T: DeserializeOwned,
         F: Fn() -> Result<reqwest::multipart::Form>,

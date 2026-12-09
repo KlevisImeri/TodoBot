@@ -1,9 +1,9 @@
 [package]
 name = "xtask"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 publish = false
 
 [dependencies]
 anyhow = "1"
-toml = "0.9"
+klevis-xtask = { git = "https://github.com/KlevisImeri/klevis-xtask", tag = "v0.1.0" }

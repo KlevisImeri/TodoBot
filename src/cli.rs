@@ -211,10 +211,7 @@ async fn run_event_list(args: &[String]) -> Result<()> {
     events.sort_by(|a, b| a.scheduled_start_time.cmp(&b.scheduled_start_time));
 
     if parsed.has("--json") {
-        let out: Vec<EventOutput> = events
-            .iter()
-            .map(|e| event_to_output(guild, e))
-            .collect();
+        let out: Vec<EventOutput> = events.iter().map(|e| event_to_output(guild, e)).collect();
         println!("{}", serde_json::to_string_pretty(&out)?);
         return Ok(());
     }
@@ -334,7 +331,12 @@ async fn run_event_import(args: &[String]) -> Result<()> {
         } else {
             format!(" [{}]", meta.join(", "))
         };
-        println!("{}{}  {}", draft.name, suffix, event_url(guild, &created.id));
+        println!(
+            "{}{}  {}",
+            draft.name,
+            suffix,
+            event_url(guild, &created.id)
+        );
     }
     Ok(())
 }
@@ -602,14 +604,16 @@ async fn run_forum_subcommand(args: &[String]) -> Result<()> {
                     "Usage: todobot forum configure <FORUM> [--guidelines TEXT] [--reaction EMOJI] [--default] [--json]"
                 );
             };
-            let topic = parsed
-                .one("--guidelines")
-                .map(str::to_string)
-                .or_else(|| parsed.has("--default").then(|| DEFAULT_FORUM_GUIDELINES.to_string()));
-            let reaction = parsed
-                .one("--reaction")
-                .map(str::to_string)
-                .or_else(|| parsed.has("--default").then(|| DEFAULT_FORUM_REACTION.to_string()));
+            let topic = parsed.one("--guidelines").map(str::to_string).or_else(|| {
+                parsed
+                    .has("--default")
+                    .then(|| DEFAULT_FORUM_GUIDELINES.to_string())
+            });
+            let reaction = parsed.one("--reaction").map(str::to_string).or_else(|| {
+                parsed
+                    .has("--default")
+                    .then(|| DEFAULT_FORUM_REACTION.to_string())
+            });
             if topic.is_none() && reaction.is_none() {
                 bail!("Pass --default, --guidelines, and/or --reaction");
             }
@@ -685,7 +689,9 @@ async fn run_tags(args: &[String]) -> Result<()> {
     }
 
     let [forum_query] = parsed.positionals.as_slice() else {
-        bail!("Usage: todobot tags <FORUM> [--init] [--json]  or  todobot tags --init-all [--json]");
+        bail!(
+            "Usage: todobot tags <FORUM> [--init] [--json]  or  todobot tags --init-all [--json]"
+        );
     };
     let forum = resolve_forum(&channels, forum_query)?;
     let forum = if parsed.has("--init") {
@@ -1401,11 +1407,7 @@ async fn run_post(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-async fn resolve_text_or_thread(
-    api: &DiscordApi,
-    guild: u64,
-    query: &str,
-) -> Result<GuildChannel> {
+async fn resolve_text_or_thread(api: &DiscordApi, guild: u64, query: &str) -> Result<GuildChannel> {
     let trimmed = query.trim().trim_start_matches('#');
     if trimmed.chars().all(|c| c.is_ascii_digit()) && !trimmed.is_empty() {
         return api.get_channel(trimmed).await;

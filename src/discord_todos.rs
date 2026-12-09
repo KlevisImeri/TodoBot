@@ -326,11 +326,7 @@ impl DiscordApi {
         .await
     }
 
-    pub async fn create_message(
-        &self,
-        channel_id: &str,
-        content: &str,
-    ) -> Result<DiscordMessage> {
+    pub async fn create_message(&self, channel_id: &str, content: &str) -> Result<DiscordMessage> {
         self.create_message_with_files(channel_id, content, &[])
             .await
     }
@@ -416,8 +412,12 @@ impl DiscordApi {
     }
 
     pub async fn delete_channel(&self, channel_id: &str) -> Result<()> {
-        self.request_empty(Method::DELETE, &format!("/channels/{channel_id}"), None::<&()>)
-            .await
+        self.request_empty(
+            Method::DELETE,
+            &format!("/channels/{channel_id}"),
+            None::<&()>,
+        )
+        .await
     }
 
     pub async fn modify_thread(
@@ -608,7 +608,9 @@ pub fn resolve_forum<'a>(channels: &'a [GuildChannel], query: &str) -> Result<&'
         .map(|ch| format!("{} ({})", ch.name, ch.id))
         .collect::<Vec<_>>()
         .join(", ");
-    Err(anyhow!("Forum {query:?} not found. Available forums: {names}"))
+    Err(anyhow!(
+        "Forum {query:?} not found. Available forums: {names}"
+    ))
 }
 
 pub fn resolve_channel<'a>(channels: &'a [GuildChannel], query: &str) -> Result<&'a GuildChannel> {
@@ -651,10 +653,7 @@ pub fn resolve_channel<'a>(channels: &'a [GuildChannel], query: &str) -> Result<
     ))
 }
 
-pub fn resolve_category<'a>(
-    channels: &'a [GuildChannel],
-    query: &str,
-) -> Result<&'a GuildChannel> {
+pub fn resolve_category<'a>(channels: &'a [GuildChannel], query: &str) -> Result<&'a GuildChannel> {
     let trimmed = query.trim();
     let categories: Vec<&GuildChannel> = channels
         .iter()
@@ -696,10 +695,9 @@ pub fn resolve_tag<'a>(tags: &'a [ForumTag], query: &str) -> Result<&'a ForumTag
     }
 
     let lower = trimmed.to_ascii_lowercase();
-    if let Some(tag) = tags
-        .iter()
-        .find(|t| t.name.to_ascii_lowercase() == lower || t.display_label().to_ascii_lowercase() == lower)
-    {
+    if let Some(tag) = tags.iter().find(|t| {
+        t.name.to_ascii_lowercase() == lower || t.display_label().to_ascii_lowercase() == lower
+    }) {
         return Ok(tag);
     }
 
@@ -847,7 +845,13 @@ mod tests {
 
         let api = DiscordApi::with_base_url("token", server.uri());
         let created = api
-            .create_forum_thread_with_files("900", "Fix iOS cookie", "Details", vec!["1".into()], &[])
+            .create_forum_thread_with_files(
+                "900",
+                "Fix iOS cookie",
+                "Details",
+                vec!["1".into()],
+                &[],
+            )
             .await
             .unwrap();
         assert_eq!(created.id, "901");
