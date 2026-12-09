@@ -230,6 +230,31 @@ struct RenameChannelPayload<'a> {
     name: &'a str,
 }
 
+pub const DEFAULT_FORUM_GUIDELINES: &str = "\
+One post = one task.\n\
+• Set a priority tag: 🔴 P0 Urgent, 🟠 P1 High, 🟡 P2 Normal, ⚪ P3 Low.\n\
+• Track state with 🔵 In Progress / ⏸️ Blocked, and tag ✅ Done + archive when finished.\n\
+• Keep screenshots, links, and progress updates inside the task thread.\n\
+• If a task has a deadline, create a Discord Scheduled Event and link it in the thread.";
+
+pub const DEFAULT_FORUM_REACTION: &str = "✅";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DefaultReactionEmoji {
+    #[serde(default)]
+    pub emoji_id: Option<String>,
+    #[serde(default)]
+    pub emoji_name: Option<String>,
+}
+
+#[derive(Debug, Serialize, Default)]
+pub struct ConfigureForumPayload {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_reaction_emoji: Option<DefaultReactionEmoji>,
+}
+
 #[derive(Debug, Serialize)]
 struct CreateGuildChannelPayload<'a> {
     name: &'a str,
@@ -237,6 +262,10 @@ struct CreateGuildChannelPayload<'a> {
     kind: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
     parent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    topic: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    default_reaction_emoji: Option<DefaultReactionEmoji>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     available_tags: Vec<UpsertForumTag>,
 }
@@ -431,17 +460,47 @@ impl DiscordApi {
         .await
     }
 
+    pub async fn configure_forum(
+        &self,
+        forum_id: &str,
+        payload: &ConfigureForumPayload,
+    ) -> Result<GuildChannel> {
+        if let Some(topic) = &payload.topic {
+            if topic.chars().count() > 4096 {
+                bail!("Forum post guidelines must be at most 4096 characters");
+            }
+        }
+        self.request(
+            Method::PATCH,
+            &format!("/channels/{forum_id}"),
+            Some(payload),
+        )
+        .await
+    }
+
     pub async fn create_forum_channel(
         &self,
         name: &str,
         guild_id: u64,
         parent_id: Option<String>,
         available_tags: Vec<UpsertForumTag>,
+        with_defaults: bool,
     ) -> Result<GuildChannel> {
         let trimmed = name.trim();
         if trimmed.is_empty() || trimmed.chars().count() > 100 {
             bail!("Forum name must contain 1 to 100 characters");
         }
+        let (topic, default_reaction_emoji) = if with_defaults {
+            (
+                Some(DEFAULT_FORUM_GUIDELINES.to_string()),
+                Some(DefaultReactionEmoji {
+                    emoji_id: None,
+                    emoji_name: Some(DEFAULT_FORUM_REACTION.to_string()),
+                }),
+            )
+        } else {
+            (None, None)
+        };
         self.request(
             Method::POST,
             &format!("/guilds/{guild_id}/channels"),
@@ -449,6 +508,8 @@ impl DiscordApi {
                 name: trimmed,
                 kind: CHANNEL_TYPE_FORUM,
                 parent_id,
+                topic,
+                default_reaction_emoji,
                 available_tags,
             }),
         )

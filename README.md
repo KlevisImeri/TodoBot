@@ -141,6 +141,7 @@ todobot channels                                   # list text and forum channel
 todobot forums                                     # list forums and their tags
 todobot forum create <name> [--category "Todo's"] [--init-tags]
 todobot forum rename <forum> <new-name>            # rename a forum channel
+todobot forum configure <forum> --default          # set post guidelines and default reaction emoji
 todobot forum delete <forum>                       # delete a forum channel
 todobot tags --init-all                            # add default emoji priority/status tags to all forums
 todobot list [forum] [--tag p0] [--closed|--all]   # list tasks sorted by priority
@@ -154,6 +155,7 @@ todobot post <channel> "Message" [--file img.png]  # post to a text channel or t
 todobot event list                                 # list scheduled events
 todobot event create 'Project check-in' 2027-01-12T14:00
 todobot event create 'Submission deadline' 2027-01-15 - 'Discord' 'Submit by Friday.'
+todobot event import calendar.ics                  # import a local .ics file from the CLI
 todobot event delete <event-id>
 ```
 

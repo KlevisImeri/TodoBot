@@ -9,9 +9,11 @@ use crate::config::Config;
 use crate::discord_events::{event_url, DiscordApi};
 use crate::discord_todos::{
     channel_url, merge_default_tags, normalize_label, resolve_category, resolve_channel,
-    resolve_forum, resolve_tag, DiscordMessage, ForumTag, GuildChannel, ModifyThreadPayload,
-    CHANNEL_TYPE_CATEGORY, MAX_APPLIED_TAGS,
+    resolve_forum, resolve_tag, ConfigureForumPayload, DefaultReactionEmoji, DiscordMessage,
+    ForumTag, GuildChannel, ModifyThreadPayload, CHANNEL_TYPE_CATEGORY, DEFAULT_FORUM_GUIDELINES,
+    DEFAULT_FORUM_REACTION, MAX_APPLIED_TAGS,
 };
+use crate::ics::{parse_calendar, ParseOptions};
 use crate::model::{EventDraft, ScheduledEvent};
 
 const USAGE: &str = concat!(
@@ -27,6 +29,8 @@ const USAGE: &str = concat!(
     "                                                 Create a new forum channel\n",
     "  todobot forum rename <FORUM> <NEW_NAME> [--json]\n",
     "                                                 Rename a forum channel\n",
+    "  todobot forum configure <FORUM> [--guidelines TEXT] [--reaction EMOJI] [--default] [--json]\n",
+    "                                                 Set forum post guidelines and default reaction emoji\n",
     "  todobot forum delete <FORUM>                   Delete a forum channel\n",
     "  todobot tags <FORUM> [--init] [--json]         List tags on a forum, or --init default emoji tags\n",
     "  todobot tags --init-all [--json]               Ensure default emoji tags exist on every forum\n",
@@ -48,6 +52,7 @@ const USAGE: &str = concat!(
     "  todobot event list [--json]                    List scheduled Discord events\n",
     "  todobot event create <TITLE> <START> [END|-] [LOCATION] [DESCRIPTION]\n",
     "                                                 Create a scheduled event (alias: `todobot create ...`)\n",
+    "  todobot event import <FILE.ics>                Import scheduled events from a local .ics file\n",
     "  todobot event delete <EVENT_ID>                Delete a scheduled event\n\n",
     "NOTES:\n",
     "  - FORUM / CHANNEL accept a channel name (case-insensitive, with or without #) or ID.\n",
@@ -177,8 +182,9 @@ async fn run_event(args: &[String]) -> Result<()> {
     match sub.as_str() {
         "list" | "ls" => run_event_list(rest).await,
         "create" | "add" => run_event_create(rest).await,
+        "import" => run_event_import(rest).await,
         "delete" | "rm" => run_event_delete(rest).await,
-        _ => bail!("Unknown event subcommand {sub:?}. Expected list, create, or delete."),
+        _ => bail!("Unknown event subcommand {sub:?}. Expected list, create, import, or delete."),
     }
 }
 
@@ -277,6 +283,46 @@ async fn run_event_create(args: &[String]) -> Result<()> {
     }
     let event = api.create_scheduled_event(guild, &draft.payload()).await?;
     println!("{}", event_url(guild, &event.id));
+    Ok(())
+}
+
+async fn run_event_import(args: &[String]) -> Result<()> {
+    let [file_path] = args else {
+        bail!("Usage: todobot event import <FILE.ics>");
+    };
+    let content = std::fs::read_to_string(file_path)
+        .with_context(|| format!("Failed to read .ics file {file_path:?}"))?;
+    let (config, api, guild) = connect().await?;
+    let parsed = parse_calendar(
+        &content,
+        &ParseOptions {
+            default_timezone: config.default_timezone,
+            now: Utc::now(),
+        },
+    )?;
+
+    for note in &parsed.skipped {
+        eprintln!("skipped: {note}");
+    }
+    for warn in &parsed.warnings {
+        eprintln!("warning: {warn}");
+    }
+    if parsed.events.is_empty() {
+        println!("No upcoming events found in {file_path}.");
+        return Ok(());
+    }
+
+    let current = api.count_active_events(guild).await?;
+    if current + parsed.events.len() > 100 {
+        bail!(
+            "This would exceed Discord's limit of 100 active/scheduled events (currently {current})"
+        );
+    }
+
+    for draft in parsed.events {
+        let created = api.create_scheduled_event(guild, &draft.payload()).await?;
+        println!("{}  {}", draft.name, event_url(guild, &created.id));
+    }
     Ok(())
 }
 
@@ -379,7 +425,7 @@ async fn run_channels(args: &[String]) -> Result<()> {
 async fn run_forums(args: &[String]) -> Result<()> {
     if matches!(
         args.first().map(String::as_str),
-        Some("create" | "rename" | "delete" | "rm")
+        Some("create" | "rename" | "configure" | "delete" | "rm")
     ) {
         return run_forum_subcommand(args).await;
     }
@@ -469,7 +515,7 @@ async fn run_forum_subcommand(args: &[String]) -> Result<()> {
                 Vec::new()
             };
             let created = api
-                .create_forum_channel(name, guild, parent_id, tags)
+                .create_forum_channel(name, guild, parent_id, tags, parsed.has("--init-tags"))
                 .await?;
 
             if parsed.has("--json") {
@@ -499,6 +545,51 @@ async fn run_forum_subcommand(args: &[String]) -> Result<()> {
                 println!(
                     "Renamed forum {} -> {} ({}) — {}",
                     forum.name,
+                    updated.name,
+                    updated.id,
+                    channel_url(guild, &updated.id)
+                );
+            }
+            Ok(())
+        }
+        "configure" => {
+            let parsed = ParsedArgs::parse(
+                rest,
+                &["--guidelines", "--reaction"],
+                &["--default", "--json"],
+            )?;
+            let [forum_query] = parsed.positionals.as_slice() else {
+                bail!(
+                    "Usage: todobot forum configure <FORUM> [--guidelines TEXT] [--reaction EMOJI] [--default] [--json]"
+                );
+            };
+            let topic = parsed
+                .one("--guidelines")
+                .map(str::to_string)
+                .or_else(|| parsed.has("--default").then(|| DEFAULT_FORUM_GUIDELINES.to_string()));
+            let reaction = parsed
+                .one("--reaction")
+                .map(str::to_string)
+                .or_else(|| parsed.has("--default").then(|| DEFAULT_FORUM_REACTION.to_string()));
+            if topic.is_none() && reaction.is_none() {
+                bail!("Pass --default, --guidelines, and/or --reaction");
+            }
+            let (_, api, guild) = connect().await?;
+            let channels = api.list_channels(guild).await?;
+            let forum = resolve_forum(&channels, forum_query)?;
+            let payload = ConfigureForumPayload {
+                topic,
+                default_reaction_emoji: reaction.map(|emoji| DefaultReactionEmoji {
+                    emoji_id: None,
+                    emoji_name: Some(emoji),
+                }),
+            };
+            let updated = api.configure_forum(&forum.id, &payload).await?;
+            if parsed.has("--json") {
+                println!("{}", serde_json::to_string_pretty(&updated)?);
+            } else {
+                println!(
+                    "Configured forum {} ({}) — {}",
                     updated.name,
                     updated.id,
                     channel_url(guild, &updated.id)
