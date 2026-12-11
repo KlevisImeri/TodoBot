@@ -362,6 +362,36 @@ impl DiscordApi {
         .await
     }
 
+    pub async fn edit_message(
+        &self,
+        channel_id: &str,
+        message_id: &str,
+        content: &str,
+    ) -> Result<DiscordMessage> {
+        let trimmed = content.trim();
+        if trimmed.is_empty() {
+            bail!("Message content cannot be empty");
+        }
+        if trimmed.chars().count() > MAX_MESSAGE_LEN {
+            bail!("Message content must be at most {MAX_MESSAGE_LEN} characters");
+        }
+        self.request(
+            Method::PATCH,
+            &format!("/channels/{channel_id}/messages/{message_id}"),
+            Some(&CreateMessagePayload { content: trimmed }),
+        )
+        .await
+    }
+
+    pub async fn delete_message(&self, channel_id: &str, message_id: &str) -> Result<()> {
+        self.request_empty(
+            Method::DELETE,
+            &format!("/channels/{channel_id}/messages/{message_id}"),
+            None::<&()>,
+        )
+        .await
+    }
+
     pub async fn create_forum_thread_with_files(
         &self,
         forum_id: &str,

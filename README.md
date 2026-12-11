@@ -78,6 +78,8 @@ todobot done <thread-id> --comment "Finished"      # tag Done and archive thread
 todobot reopen <thread-id>                         # unarchive thread
 todobot read <channel> [--limit 25]                # read a text channel (e.g. general, to-call)
 todobot post <channel> "Message" [--file img.png]  # post to a text channel or thread
+todobot message edit <channel> <msg-id> "New text" # edit a message authored by TodoBot
+todobot message delete <channel> <msg-id>          # delete a message in a channel or thread
 todobot event list                                 # list scheduled events
 todobot event create 'Project check-in' 2027-01-12T14:00
 todobot event create 'Submission deadline' 2027-01-15 - 'Discord' 'Submit by Friday.'

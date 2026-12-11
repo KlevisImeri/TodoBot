@@ -49,6 +49,9 @@ const USAGE: &str = concat!(
     "  todobot read <CHANNEL> [--limit N] [--json]    Read recent messages from a text channel or thread\n",
     "  todobot post <CHANNEL> <MESSAGE> [--file PATH]... [--json]\n",
     "                                                 Post a message to a text channel or thread\n",
+    "  todobot message edit <CHANNEL> <MSG_ID> <MESSAGE> [--json]\n",
+    "                                                 Edit a message authored by TodoBot\n",
+    "  todobot message delete <CHANNEL> <MSG_ID>      Delete a message in a channel or thread\n",
     "  todobot event list [--json]                    List scheduled Discord events\n",
     "  todobot event create <TITLE> <START> [END|-] [LOCATION] [DESCRIPTION]\n",
     "                                                 Create a scheduled event (alias: `todobot create ...`)\n",
@@ -165,6 +168,7 @@ pub async fn run(command: &str, args: &[String]) -> Result<()> {
         "reopen" => run_reopen(args).await,
         "read" => run_read(args).await,
         "post" | "send" => run_post(args).await,
+        "message" | "msg" => run_message(args).await,
         _ => bail!("Unknown command {command:?}.\n\n{USAGE}"),
     }
 }
@@ -1405,6 +1409,47 @@ async fn run_post(args: &[String]) -> Result<()> {
         );
     }
     Ok(())
+}
+
+async fn run_message(args: &[String]) -> Result<()> {
+    let Some((sub, rest)) = args.split_first() else {
+        bail!("Usage: todobot message <edit|delete> ...");
+    };
+    match sub.as_str() {
+        "edit" => {
+            let parsed = ParsedArgs::parse(rest, &[], &["--json"])?;
+            let [channel_query, message_id, content] = parsed.positionals.as_slice() else {
+                bail!("Usage: todobot message edit <CHANNEL> <MSG_ID> <MESSAGE> [--json]");
+            };
+            let (_, api, guild) = connect().await?;
+            let target = resolve_text_or_thread(&api, guild, channel_query).await?;
+            let updated = api
+                .edit_message(&target.id, message_id.trim(), content)
+                .await?;
+            if parsed.has("--json") {
+                let out = MessageOutput::from(&updated);
+                println!("{}", serde_json::to_string_pretty(&out)?);
+            } else {
+                println!(
+                    "Edited message {} in #{} — https://discord.com/channels/{}/{}/{}",
+                    updated.id, target.name, guild, target.id, updated.id
+                );
+            }
+            Ok(())
+        }
+        "delete" | "rm" => {
+            let parsed = ParsedArgs::parse(rest, &[], &[])?;
+            let [channel_query, message_id] = parsed.positionals.as_slice() else {
+                bail!("Usage: todobot message delete <CHANNEL> <MSG_ID>");
+            };
+            let (_, api, guild) = connect().await?;
+            let target = resolve_text_or_thread(&api, guild, channel_query).await?;
+            api.delete_message(&target.id, message_id.trim()).await?;
+            println!("Deleted message {} in #{}", message_id.trim(), target.name);
+            Ok(())
+        }
+        _ => bail!("Unknown message subcommand {sub:?}. Expected edit or delete."),
+    }
 }
 
 async fn resolve_text_or_thread(api: &DiscordApi, guild: u64, query: &str) -> Result<GuildChannel> {
