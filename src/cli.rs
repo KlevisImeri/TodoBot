@@ -34,8 +34,8 @@ const USAGE: &str = concat!(
     "  todobot forum delete <FORUM>                   Delete a forum channel\n",
     "  todobot tags <FORUM> [--init] [--json]         List tags on a forum, or --init default emoji tags\n",
     "  todobot tags --init-all [--json]               Ensure default emoji tags exist on every forum\n",
-    "  todobot list [FORUM] [--tag TAG]... [--closed] [--all] [--json]\n",
-    "                                                 List forum tasks (open by default, sorted by priority)\n",
+    "  todobot list [FORUM] [--tag TAG]... [--exclude-tag TAG]... [--closed] [--all] [--no-body] [--json]\n",
+    "                                                 List forum tasks with tags & body (open first, Blocked below, sorted by priority)\n",
     "  todobot show <THREAD_ID> [--limit N] [--json]  Show a task thread, tags, and messages\n",
     "  todobot add <FORUM> <TITLE> [--body TEXT] [--tag TAG]... [--file PATH]... [--json]\n",
     "                                                 Create a new task post in a forum\n",
@@ -733,14 +733,22 @@ struct TaskSummary {
     title: String,
     status: &'static str,
     tags: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    body: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_comment: Option<String>,
     message_count: Option<u32>,
     url: String,
 }
 
 async fn run_list(args: &[String]) -> Result<()> {
-    let parsed = ParsedArgs::parse(args, &["--tag"], &["--closed", "--all", "--json"])?;
+    let parsed = ParsedArgs::parse(
+        args,
+        &["--tag", "--exclude-tag"],
+        &["--closed", "--all", "--no-body", "--json"],
+    )?;
     if parsed.positionals.len() > 1 {
-        bail!("Usage: todobot list [FORUM] [--tag TAG]... [--closed] [--all] [--json]");
+        bail!("Usage: todobot list [FORUM] [--tag TAG]... [--exclude-tag TAG]... [--closed] [--all] [--no-body] [--json]");
     }
     let (_, api, guild) = connect().await?;
     let channels = api.list_channels(guild).await?;
@@ -764,6 +772,7 @@ async fn run_list(args: &[String]) -> Result<()> {
 
     let include_open = !parsed.has("--closed") || parsed.has("--all");
     let include_closed = parsed.has("--closed") || parsed.has("--all");
+    let include_body = !parsed.has("--no-body");
 
     let mut threads: Vec<GuildChannel> = Vec::new();
     let mut seen_ids: HashSet<String> = HashSet::new();
@@ -792,7 +801,8 @@ async fn run_list(args: &[String]) -> Result<()> {
     }
 
     let filter_tags = parsed.many("--tag");
-    let mut items: Vec<(u8, TaskSummary)> = Vec::new();
+    let exclude_tags = parsed.many("--exclude-tag");
+    let mut items: Vec<((bool, bool, u8), TaskSummary)> = Vec::new();
     for thread in &threads {
         let Some(parent_id) = thread.parent_id.as_deref() else {
             continue;
@@ -817,6 +827,17 @@ async fn run_list(args: &[String]) -> Result<()> {
             }
         }
 
+        if !exclude_tags.is_empty() {
+            let excluded = exclude_tags.iter().any(|query| {
+                resolve_tag(&forum.available_tags, query)
+                    .ok()
+                    .is_some_and(|tag| thread.applied_tags.contains(&tag.id))
+            });
+            if excluded {
+                continue;
+            }
+        }
+
         let tag_labels: Vec<String> = thread
             .applied_tags
             .iter()
@@ -824,10 +845,10 @@ async fn run_list(args: &[String]) -> Result<()> {
             .map(ForumTag::display_label)
             .collect();
 
-        let priority_rank = priority_rank_for_tags(&tag_labels, thread.is_archived());
+        let sort_key = task_sort_key(&tag_labels, thread.is_archived());
 
         items.push((
-            priority_rank,
+            sort_key,
             TaskSummary {
                 id: thread.id.clone(),
                 forum: forum.name.clone(),
@@ -839,20 +860,49 @@ async fn run_list(args: &[String]) -> Result<()> {
                     "open"
                 },
                 tags: tag_labels,
+                body: None,
+                last_comment: None,
                 message_count: thread.message_count,
                 url: channel_url(guild, &thread.id),
             },
         ));
     }
 
-    items.sort_by(|(rank_a, a), (rank_b, b)| {
-        rank_a
-            .cmp(rank_b)
+    items.sort_by(|(key_a, a), (key_b, b)| {
+        key_a
+            .cmp(key_b)
             .then_with(|| a.forum.cmp(&b.forum))
             .then_with(|| b.id.cmp(&a.id))
     });
 
-    let summaries: Vec<TaskSummary> = items.into_iter().map(|(_, s)| s).collect();
+    let mut summaries: Vec<TaskSummary> = items.into_iter().map(|(_, s)| s).collect();
+
+    if include_body && !summaries.is_empty() {
+        let mut details: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
+        for chunk in summaries.chunks(5) {
+            let mut set = tokio::task::JoinSet::new();
+            for item in chunk {
+                let api_clone = api.clone();
+                let tid = item.id.clone();
+                set.spawn(async move {
+                    let msgs = api_clone.get_messages(&tid, 20).await.unwrap_or_default();
+                    let extracted = extract_body_and_last_comment(&tid, &msgs);
+                    (tid, extracted)
+                });
+            }
+            while let Some(res) = set.join_next().await {
+                if let Ok((tid, extracted)) = res {
+                    details.insert(tid, extracted);
+                }
+            }
+        }
+        for item in &mut summaries {
+            if let Some((body, last_comment)) = details.remove(&item.id) {
+                item.body = body;
+                item.last_comment = last_comment;
+            }
+        }
+    }
 
     if parsed.has("--json") {
         println!("{}", serde_json::to_string_pretty(&summaries)?);
@@ -879,8 +929,63 @@ async fn run_list(args: &[String]) -> Result<()> {
             "{}  #{:<12} {}{}{}",
             item.id, item.forum, item.title, tags_str, state
         );
+        if let Some(body) = item.body.as_deref() {
+            let preview = single_line_preview(body, 140);
+            if !preview.is_empty() {
+                println!("    {preview}");
+            }
+        }
+        if let Some(comment) = item.last_comment.as_deref() {
+            let preview = single_line_preview(comment, 140);
+            if !preview.is_empty() {
+                println!("    ↳ {preview}");
+            }
+        }
     }
     Ok(())
+}
+
+fn single_line_preview(text: &str, max: usize) -> String {
+    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    crate::model::truncate(&collapsed, max)
+}
+
+fn extract_body_and_last_comment(
+    thread_id: &str,
+    newest_first: &[DiscordMessage],
+) -> (Option<String>, Option<String>) {
+    let non_empty: Vec<&DiscordMessage> = newest_first
+        .iter()
+        .filter(|m| !m.content.trim().is_empty())
+        .collect();
+    if non_empty.is_empty() {
+        return (None, None);
+    }
+
+    let starter = non_empty
+        .iter()
+        .copied()
+        .find(|m| m.id == thread_id)
+        .or_else(|| non_empty.last().copied());
+    let newest = non_empty.first().copied();
+
+    let body = starter.map(|m| m.content.trim().to_string());
+    let last_comment = match (starter, newest) {
+        (Some(s), Some(n)) if s.id != n.id => Some(n.content.trim().to_string()),
+        _ => None,
+    };
+    (body, last_comment)
+}
+
+fn is_blocked_tag(labels: &[String]) -> bool {
+    labels
+        .iter()
+        .any(|l| normalize_label(l).contains("blocked"))
+}
+
+fn task_sort_key(labels: &[String], archived: bool) -> (bool, bool, u8) {
+    let priority = priority_rank_for_tags(labels, archived);
+    (archived, !archived && is_blocked_tag(labels), priority)
 }
 
 fn priority_rank_for_tags(labels: &[String], archived: bool) -> u8 {
@@ -900,8 +1005,6 @@ fn priority_rank_for_tags(labels: &[String], archived: bool) -> u8 {
             3
         } else if norm.contains("in progress") {
             10
-        } else if norm.contains("blocked") {
-            20
         } else if norm.contains("done") {
             90
         } else {
@@ -1050,6 +1153,8 @@ async fn run_add(args: &[String]) -> Result<()> {
         title: created.name.clone(),
         status: "open",
         tags: tag_labels,
+        body: parsed.one("--body").map(str::to_string),
+        last_comment: None,
         message_count: created.message_count,
         url: channel_url(guild, &created.id),
     };
@@ -1325,6 +1430,8 @@ fn print_updated_task(
             "open"
         },
         tags: tag_labels,
+        body: None,
+        last_comment: None,
         message_count: thread.message_count,
         url: channel_url(guild, &thread.id),
     };
@@ -1613,6 +1720,57 @@ mod tests {
         assert!(
             priority_rank_for_tags(&[], false)
                 < priority_rank_for_tags(&["🔴 P0 Urgent".into()], true)
+        );
+    }
+
+    #[test]
+    fn sorts_blocked_below_actionable_and_above_closed() {
+        let p2_open = task_sort_key(&["🟡 P2 Normal".into()], false);
+        let p3_open = task_sort_key(&["⚪ P3 Low".into()], false);
+        let p0_blocked = task_sort_key(&["🔴 P0 Urgent".into(), "⏸️ Blocked".into()], false);
+        let p2_blocked = task_sort_key(&["🟡 P2 Normal".into(), "⏸️ Blocked".into()], false);
+        let p0_closed = task_sort_key(&["🔴 P0 Urgent".into()], true);
+
+        assert!(p2_open < p3_open);
+        assert!(p3_open < p0_blocked);
+        assert!(p0_blocked < p2_blocked);
+        assert!(p2_blocked < p0_closed);
+    }
+
+    #[test]
+    fn extracts_body_and_last_comment_from_newest_first_messages() {
+        let author = crate::discord_todos::DiscordAuthor {
+            id: "1".into(),
+            username: "klevis".into(),
+            global_name: None,
+            bot: false,
+        };
+        let make = |id: &str, content: &str| DiscordMessage {
+            id: id.into(),
+            channel_id: "100".into(),
+            author: author.clone(),
+            content: content.into(),
+            timestamp: "2026-12-22T00:00:00Z".into(),
+            edited_timestamp: None,
+            attachments: vec![],
+        };
+
+        // Starter post only
+        let single = vec![make("100", "Initial body")];
+        assert_eq!(
+            extract_body_and_last_comment("100", &single),
+            (Some("Initial body".into()), None)
+        );
+
+        // Starter post + replies (Discord returns newest first)
+        let thread = vec![
+            make("102", "Latest update"),
+            make("101", "Middle note"),
+            make("100", "Initial body"),
+        ];
+        assert_eq!(
+            extract_body_and_last_comment("100", &thread),
+            (Some("Initial body".into()), Some("Latest update".into()))
         );
     }
 

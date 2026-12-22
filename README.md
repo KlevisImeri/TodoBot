@@ -70,7 +70,7 @@ todobot forum rename <forum> <new-name>            # rename a forum channel
 todobot forum configure <forum> --default          # set post guidelines and default reaction emoji
 todobot forum delete <forum>                       # delete a forum channel
 todobot tags --init-all                            # add default emoji priority/status tags to all forums
-todobot list [forum] [--tag p0] [--closed|--all]   # list tasks sorted by priority
+todobot list [forum] [--tag p0] [--exclude-tag blocked] [--closed|--all] [--no-body]  # list tasks with tags & body (Blocked sorted below actionable)
 todobot show <thread-id>                           # inspect a task and its messages
 todobot add <forum> "Title" --tag p1 --body "..." [--file img.png]
 todobot update <thread-id> --add-tag "in progress" --comment "Started"
