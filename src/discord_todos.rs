@@ -450,6 +450,33 @@ impl DiscordApi {
         .await
     }
 
+    pub async fn delete_forum_thread(
+        &self,
+        guild_id: u64,
+        thread_id: &str,
+    ) -> Result<GuildChannel> {
+        if thread_id.is_empty() || !thread_id.bytes().all(|byte| byte.is_ascii_digit()) {
+            bail!("Expected a numeric forum thread ID, got {thread_id:?}");
+        }
+
+        let thread = self.get_channel(thread_id).await?;
+        let (CHANNEL_TYPE_PUBLIC_THREAD, Some(parent_id)) =
+            (thread.kind, thread.parent_id.as_deref())
+        else {
+            bail!("{thread_id} is not a forum task in this server");
+        };
+        let channels = self.list_channels(guild_id).await?;
+        if !channels
+            .iter()
+            .any(|channel| channel.id == parent_id && channel.is_forum())
+        {
+            bail!("{thread_id} is not a forum task in this server");
+        }
+
+        self.delete_channel(&thread.id).await?;
+        Ok(thread)
+    }
+
     pub async fn modify_thread(
         &self,
         thread_id: &str,

@@ -76,6 +76,7 @@ todobot add <forum> "Title" --tag p1 --body "..." [--file img.png]
 todobot update <thread-id> --add-tag "in progress" --comment "Started"
 todobot done <thread-id> --comment "Finished"      # tag Done and archive thread
 todobot reopen <thread-id>                         # unarchive thread
+todobot delete <thread-id>                         # permanently delete a forum task
 todobot read <channel> [--limit 25]                # read a text channel (e.g. general, to-call)
 todobot post <channel> "Message" [--file img.png]  # post to a text channel or thread
 todobot message edit <channel> <msg-id> "New text" # edit a message authored by TodoBot

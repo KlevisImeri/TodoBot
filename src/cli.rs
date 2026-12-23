@@ -46,6 +46,7 @@ const USAGE: &str = concat!(
     "                                                 Mark a task Done and archive the thread\n",
     "  todobot reopen <THREAD_ID> [--comment TEXT] [--json]\n",
     "                                                 Reopen an archived task and remove Done tag\n",
+    "  todobot delete <THREAD_ID>                     Permanently delete a forum task\n",
     "  todobot read <CHANNEL> [--limit N] [--json]    Read recent messages from a text channel or thread\n",
     "  todobot post <CHANNEL> <MESSAGE> [--file PATH]... [--json]\n",
     "                                                 Post a message to a text channel or thread\n",
@@ -166,6 +167,7 @@ pub async fn run(command: &str, args: &[String]) -> Result<()> {
         "update" | "edit" => run_update(args).await,
         "done" | "close" => run_done(args).await,
         "reopen" => run_reopen(args).await,
+        "delete" => run_delete(args).await,
         "read" => run_read(args).await,
         "post" | "send" => run_post(args).await,
         "message" | "msg" => run_message(args).await,
@@ -1402,6 +1404,16 @@ async fn run_reopen(args: &[String]) -> Result<()> {
     }
 
     print_updated_task(guild, &updated, parent_forum.as_ref(), parsed.has("--json"))
+}
+
+async fn run_delete(args: &[String]) -> Result<()> {
+    let [thread_id] = args else {
+        bail!("Usage: todobot delete <THREAD_ID>");
+    };
+    let (_, api, guild) = connect().await?;
+    let thread = api.delete_forum_thread(guild, thread_id.trim()).await?;
+    println!("Deleted task {} ({})", thread.name, thread.id);
+    Ok(())
 }
 
 fn print_updated_task(
